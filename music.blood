@@ -131,7 +131,7 @@ priv fn play(mut b: Band, lines: Vec<str>) {
 }
 
 /// How long the room stays silent before a theme starts.
-priv const DEAD_AIR_MS: i64 = 700
+priv const DEAD_AIR_MS: i64 = 500
 
 /// The notes that announce another tool, as (start ms, held ms, pitch). `strike` is only the sour
 /// note of one failed command.
@@ -150,21 +150,19 @@ priv fn cue(name: str) -> Option<Vec<Note>> {
 }
 
 priv fn organ() -> Vec<(i64, i64, f32)> {
+    // The famous three notes, then a tumble that skips Bach's landing and falls into the chord.
     let melody: Vec<(i64, i64, f32)> = [
-        (0, 100, 440.0), (90, 100, 392.0), (180, 850, 440.0),
-        (1250, 130, 392.0), (1370, 130, 349.23), (1490, 130, 329.63), (1610, 130, 293.66), (1730, 480, 277.18), (2200, 750, 293.66),
+        (0, 70, 440.0), (65, 70, 392.0), (130, 290, 440.0),
+        (500, 70, 392.0), (560, 70, 349.23), (620, 70, 329.63), (680, 70, 293.66), (740, 210, 277.18),
     ]
     let out: Vec<(i64, i64, f32)> = []
-    // Both hands, an octave apart.
-    for n in melody {
-        out.push(n)
-        out.push((n.0, n.1, n.2 * 2.0))
-    }
-    // Then everything, one pipe at a time, over a pedal you feel more than hear.
-    let chord: [f32; 6] = [73.42, 146.83, 220.0, 293.66, 349.23, 440.0]
+    // Three octaves at once, because he doesn't do entrances quietly.
+    for n in melody { for octave in [0.5f32, 1.0, 2.0] { out.push((n.0, n.1, n.2 * octave)) } }
+    // Then everything, over a pedal you feel more than hear.
+    let chord: [f32; 11] = [73.42, 73.42, 110.0, 146.83, 146.83, 220.0, 293.66, 349.23, 440.0, 587.33, 698.46]
     for i in 0..chord.len() {
-        let start = 3250 + i.to_i64() * 110
-        out.push((start, 5600 - start, chord[i]))
+        let start = 950 + i.to_i64() * 16
+        out.push((start, 2300 - start, chord[i]))
     }
     out
 }
