@@ -152,17 +152,17 @@ priv fn cue(name: str) -> Option<Vec<Note>> {
 priv fn organ() -> Vec<(i64, i64, f32)> {
     // The famous three notes, then a tumble that skips Bach's landing and falls into the chord.
     let melody: Vec<(i64, i64, f32)> = [
-        (0, 70, 440.0), (65, 70, 392.0), (130, 290, 440.0),
-        (500, 70, 392.0), (560, 70, 349.23), (620, 70, 329.63), (680, 70, 293.66), (740, 210, 277.18),
+        (0, 90, 440.0), (85, 90, 392.0), (170, 420, 440.0),
+        (760, 95, 392.0), (850, 95, 349.23), (940, 95, 329.63), (1030, 95, 293.66), (1120, 330, 277.18),
     ]
     let out: Vec<(i64, i64, f32)> = []
     // Three octaves at once, because he doesn't do entrances quietly.
     for n in melody { for octave in [0.5f32, 1.0, 2.0] { out.push((n.0, n.1, n.2 * octave)) } }
-    // Then everything, over a pedal you feel more than hear.
+    // Then everything, from the pedal up. The high pipes let go first and the pedal goes last.
     let chord: [f32; 11] = [73.42, 73.42, 110.0, 146.83, 146.83, 220.0, 293.66, 349.23, 440.0, 587.33, 698.46]
     for i in 0..chord.len() {
-        let start = 950 + i.to_i64() * 16
-        out.push((start, 2300 - start, chord[i]))
+        let start = 1460 + i.to_i64() * 45
+        out.push((start, 4200 - i.to_i64() * 60 - start, chord[i]))
     }
     out
 }
