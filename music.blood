@@ -88,15 +88,17 @@ priv fn render(mut b: Band) -> Vec<f32> {
 
 /// The same line with different numbers in it should sing the same note, so timestamps, durations
 /// and ids don't count.
-priv fn note_of(line: str) -> f32 {
+priv fn scale_index(line: str) -> u64 {
     let hash: u64 = 14_695_981_039_346_656_037
     for i in 0..line.len() {
         let c = line.byte(i)
         if c >= '0' && c <= '9' { continue }
         hash = std.u64.wrapping_mul(hash ^ c.to_u64(), 1_099_511_628_211)
     }
-    SCALE[(hash >> 32) % 8]
+    (hash >> 32) % 8
 }
+
+priv fn note_of(line: str) -> f32 { SCALE[scale_index(line)] }
 
 priv const TROUBLE: [str; 9] = [
     "error", "exception", "panic", "fatal", "traceback", "unhandled", "segfault", "eaddrinuse", "failed",

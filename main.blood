@@ -7,6 +7,7 @@ namespace murmur
 priv struct Cli {
     @cli.Command(value_name: "FILE", help: "Save to a WAV file instead of playing, one log line per note") wav: Option<str>
     @cli.Command(value_name: "NAME", help: "Play a theme: vampire, coroner, beetleblood or strike") cue: Option<str>
+    @cli.Command(help: "Hear a sample server's last few seconds and see the notes it plays") demo: bool
 }
 
 priv extern service Speaker {
@@ -138,6 +139,13 @@ pub fn main() -> u8 {
         std.sys.Process.ignore_sigpipe()
         try {
             let c = cli.parse_versioned<Cli>("murmur", "murmur 0.1.0", std.os.args())?
+            if c.demo {
+                if c.cue.is_some() {
+                    std.sys.Stdio.eprintln("murmur: choose either --demo or --cue NAME")
+                    return 2
+                }
+                return recital(c.wav)?
+            }
             if c.cue is .Some(name) {
                 if c.wav is .Some(path) {
                     let band = Band { notes: cue(name) ?? [] }
@@ -147,7 +155,8 @@ pub fn main() -> u8 {
                 return announce(name)?
             }
             if std.sys.Stdio.is_tty(0) {
-                std.sys.Stdio.eprintln("murmur: pipe a log into me, like: bun dev 2>&1 | murmur")
+                std.sys.Stdio.write_err_bytes(masthead(2, false))?
+                std.sys.Stdio.eprintln("  Pipe in a log      bun dev 2>&1 | murmur\n  Hear a sample      murmur --demo\n")
                 return 2
             }
             if c.wav is .Some(path) {

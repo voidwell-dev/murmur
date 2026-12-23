@@ -15,6 +15,15 @@ test "the same line with new numbers sings the same note" {
     assert note_of("GET /users 200 in 12ms") == note_of("GET /users 304 in 7ms")
 }
 
+test "the score follows the synth through a health check and a crash" {
+    let healthy = "GET /health 200"
+    assert score_line(healthy, false).trim().starts_with("C5 ")
+    assert after(healthy).notes[0].hz == 523.25
+    let panic = "panic: request failed"
+    assert score_line(panic, false).trim().starts_with("B♭3 E♭4 ")
+    assert [n.hz for n in after(panic).notes] == [233.08, 311.13]
+}
+
 test "errors leave the scale and nothing else does" {
     for n in after("GET /users 200").notes { assert in_scale(n.hz) }
     for n in after("TypeError: x is undefined").notes { assert !in_scale(n.hz) }

@@ -1,0 +1,103 @@
+namespace murmur
+
+// The storefront from Vampire's demo. Durations are in sixteenth notes.
+priv const SCORE: [(str, u64); 10] = [
+    ("Next.js listening on :3000", 4),
+    ("GET /pricing 200", 2),
+    ("POST /cart 201", 2),
+    ("GET /checkout 200", 4),
+    ("GET /orders/742 200", 4),
+    ("GET /health 200", 3),
+    ("GET /health 200", 3),
+    ("GET /health 200", 2),
+    ("Compiled successfully", 4),
+    ("error: bun exited with SIGKILL", 6),
+]
+
+priv const MINT: str = "\x1b[1;38;2;120;223;203m"
+priv const RED: str = "\x1b[1;38;2;255;83;111m"
+priv const RESET: str = "\x1b[0m"
+
+priv fn use_color(fd: i32) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    std.sys.Stdio.is_tty(fd) && (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
+}
+
+priv fn masthead(fd: i32, demo: bool) -> str needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
+    let wide = (try std.os.term_winsize(fd)).ok().map { move size => size.cols >= 68 } ?? false
+    if !wide || !use_color(fd) {
+        return if demo { "\n  MURMUR · DEMO · A minor pentatonic · 100 BPM\n\n" } else { "\n  MURMUR · A stethoscope for your logs\n\n" }
+    }
+    let heart = [
+        "  ▄▄▄▄   ▄▄▄▄  ",
+        "▄█████▀▄██████▄",
+        "▀▀▀▀▀█ █▀▀▀▀▀▀▀",
+        " ▀▀██▄▄ ████▀▀ ",
+        "     ▀▀▀▀▀     ",
+    ]
+    let out = "\n"
+    for i in 0..heart.len() {
+        let label = match i { 1 => "M U R M U R", 3 => "A MINOR PENTATONIC  ·  100 BPM", _ => "" }
+        let pen = if i == 1 { "\x1b[38;2;255;243;237m" } else { MINT }
+        let tag = if i == 1 && demo { "◆ DEMO" } else { "" }
+        let gap = std.text.repeat(" ", 46 - label.str_width() - tag.str_width())
+        out.push("\x1b[48;2;28;26;38m  $MINT${heart[i]}   $pen$label$gap\x1b[38;2;255;190;121m$tag  $RESET\n")
+    }
+    out.push("\n")
+    out
+}
+
+/// Eight columns, one for each pitch. Errors fall between them.
+priv fn score_line(line: str, color: bool) -> str {
+    let off = if color { RESET } else { "" }
+    let mint = if color { MINT } else { "" }
+    let red = if color { RED } else { "" }
+    if is_trouble(line) { return "  ${red}B♭3 E♭4  ─╱╲─╱╲────╱╲─╱╲   $line$off\n" }
+    let pitch = scale_index(line)
+    let notes = ["A3", "C4", "D4", "E4", "G4", "A4", "C5", "D5"]
+    let staff = std.text.join([if i == pitch { "$mint●$off" } else { "·" } for i in 0..8], " ")
+    "  $mint${notes[pitch]}$off       $staff   $line\n"
+}
+
+/// The speaker queues several buffers ahead. Print each line when its first buffer is due.
+priv fn show_at(text: str, start: Option<u64>, step: u64) needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if start is .Some(t) {
+        let due = t + step * STEP * 1_000_000_000 / SAMPLE_RATE.to_u64()
+        let now = std.sys.Clock.now()
+        if now < due { std.time.sleep(std.time.nanos(due - now)) }
+    }
+    std.sys.Stdio.write_out(text)?
+}
+
+/// Both the live performance and the recording use the actual log classifier and synth.
+priv fn recital(wav: Option<str>) -> u8
+    needs { Speaker, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, audio.Error }
+{
+    let live = wav.is_none()
+    if live && Speaker.open(SAMPLE_RATE, STEP.to_u32()) != 0 {
+        std.sys.Stdio.eprintln("murmur: no sound output. Try murmur --demo --wav demo.wav")
+        return 1
+    }
+    defer { if live { Speaker.close() } }
+    let color = use_color(1)
+    std.sys.Stdio.write_out(masthead(1, true))?
+    let band = Band {}
+    let out: Vec<f32> = []
+    let start: Option<u64> = if live { .Some(std.sys.Clock.now()) } else { .None }
+    for (line, steps) in SCORE {
+        let onset = band.step
+        for i in 0..steps {
+            beat(mut band)
+            if i == 0 { play(mut band, [line.clone()]) }
+            let samples = render(mut band)
+            if live {
+                if Speaker.write(pcm(samples)) != 0 { return 1 }
+            } else { out.append_copy(samples) }
+            if i == 0 { show_at(score_line(line, color), start, onset)? }
+        }
+    }
+    band.notes.push(Note { voice: .Flatline, hz: 880.0, gain: 0.10 })
+    if live && Speaker.write(pcm(render(mut band))) != 0 { return 1 }
+    show_at("  A5       ───────────────   stream closed\n\n", start, band.step)?
+    if wav is .Some(path) { write_track(path, move out, mut band)? } else { ring_out(mut band) }
+    0
+}
