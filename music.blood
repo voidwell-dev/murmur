@@ -12,7 +12,7 @@ priv const ROOTS: [f32; 4] = [55.0, 43.65, 65.41, 49.0]
 priv const SOUR: [f32; 2] = [233.08, 311.13]
 
 @derive(Copy, Eq)
-priv enum Voice { Pluck, Sour, Bell, Brass, Heart, Flatline }
+priv enum Voice { Pluck, Sour, Bell, Organ, Heart, Flatline }
 
 @derive(Copy)
 priv struct Note {
@@ -21,14 +21,17 @@ priv struct Note {
     gain: f32
     /// Samples since it started. Negative while it waits its turn.
     at: i64 = 0
+    /// Samples a held note lasts. Zero means the voice's natural length.
+    hold: i64 = 0
 }
 
-priv fn length(v: Voice) -> i64 {
-    match v {
+priv fn length(n: Note) -> i64 {
+    if n.hold > 0 { return n.hold }
+    match n.voice {
         .Pluck => 43_200,
         .Sour => 72_000,
         .Bell => 120_000,
-        .Brass => 24_000,
+        .Organ => 24_000,
         .Heart => 28_800,
         .Flatline => 96_000,
     }
@@ -36,7 +39,7 @@ priv fn length(v: Voice) -> i64 {
 
 priv fn sample(n: Note) -> f32 {
     let t = n.at.to_f32() / 48000.0
-    let left = (length(n.voice) - n.at).to_f32() / 48000.0
+    let left = (length(n) - n.at).to_f32() / 48000.0
     let phase = n.hz * t
     // Short ramps at both ends keep notes from clicking.
     let edge = (1.0 - audio.fast_exp(-500.0 * t)) * (1.0 - audio.fast_exp(-200.0 * left))
@@ -45,7 +48,9 @@ priv fn sample(n: Note) -> f32 {
             * audio.fast_sin01(phase + 0.24 * audio.fast_exp(-14.0 * t) * audio.fast_sin01(3.0 * phase)),
         .Sour => audio.fast_exp(-3.5 * t) * audio.fast_sin01(phase + 0.5 * audio.fast_sin01(1.414 * phase)),
         .Bell => audio.fast_exp(-1.8 * t) * audio.fast_sin01(phase + 0.35 * audio.fast_exp(-2.0 * t) * audio.fast_sin01(3.5 * phase)),
-        .Brass => audio.fast_sin01(phase + 0.32 * (1.0 - audio.fast_exp(-30.0 * t)) * audio.fast_sin01(phase)),
+        // Pipes at one, two, three, four, six and eight times the pitch.
+        .Organ => 0.42 * audio.fast_sin01(phase) + 0.26 * audio.fast_sin01(2.0 * phase) + 0.14 * audio.fast_sin01(3.0 * phase)
+            + 0.10 * audio.fast_sin01(4.0 * phase) + 0.05 * audio.fast_sin01(6.0 * phase) + 0.03 * audio.fast_sin01(8.0 * phase),
         .Heart => audio.fast_exp(-9.0 * t) * audio.fast_sin01(phase + 1.6 * (1.0 - audio.fast_exp(-40.0 * t))),
         .Flatline => audio.fast_sin01(phase),
     }
@@ -69,13 +74,13 @@ priv fn beat(mut b: Band) {
 priv fn render(mut b: Band) -> Vec<f32> {
     let out: Vec<f32> = Vec.filled(STEP, 0.0)
     for n in mut b.notes {
-        let end = length(n.voice)
+        let end = length(n)
         for i in 0..STEP {
             if n.at >= 0 && n.at < end { out[i] += sample(n) }
             n.at += 1
         }
     }
-    b.notes.retain { n => n.at < length(n.voice) }
+    b.notes.retain { n => n.at < length(n) }
     // Bends loud moments instead of clipping them.
     for x in mut out { x = x / (1.0 + x.abs()) }
     out
@@ -125,16 +130,41 @@ priv fn play(mut b: Band, lines: Vec<str>) {
     if sour { for hz in SOUR { b.notes.push(Note { voice: .Sour, hz, gain: 0.32 }) } }
 }
 
-/// The few notes that announce another tool: its voice, then (step, pitch) pairs.
+/// How long the room stays silent before a theme starts.
+priv const DEAD_AIR_MS: i64 = 700
+
+/// The notes that announce another tool, as (start ms, held ms, pitch). `strike` is only the sour
+/// note of one failed command.
 priv fn cue(name: str) -> Option<Vec<Note>> {
-    let (voice, gain, tune): (Voice, f32, Vec<(i64, f32)>) = match name {
+    let (voice, gain, tune): (Voice, f32, Vec<(i64, i64, f32)>) = match name {
+        "strike" => (.Sour, 0.32, [(0, 0, SOUR[0]), (0, 0, SOUR[1])]),
         // Low and creeping, a half step at a time.
-        "vampire" => (.Bell, 0.30, [(0, 110.0), (3, 116.54), (6, 110.0), (9, 103.83)]),
+        "vampire" => (.Bell, 0.30, [(0, 0, 110.0), (450, 0, 116.54), (900, 0, 110.0), (1350, 0, 103.83)]),
         // One slow bell, twice.
-        "coroner" => (.Bell, 0.42, [(0, 146.83), (8, 146.83)]),
-        // Obnoxious, on purpose.
-        "beetleblood" => (.Brass, 0.30, [(0, 196.0), (1, 233.08), (2, 277.18), (4, 392.0), (5, 369.99), (6, 392.0)]),
+        "coroner" => (.Bell, 0.42, [(0, 0, 146.83), (1200, 0, 146.83)]),
+        // The opening of Bach's Toccata in D minor. He has been dead since 1750, so he won't mind.
+        "beetleblood" => (.Organ, 0.30, organ()),
         _ => return .None,
     }
-    .Some([Note { voice, hz: n.1, gain, at: 0 - n.0 * STEP.to_i64() } for n in tune])
+    .Some([Note { voice, hz: n.2, gain, at: 0 - n.0 * 48, hold: n.1 * 48 } for n in tune])
+}
+
+priv fn organ() -> Vec<(i64, i64, f32)> {
+    let melody: Vec<(i64, i64, f32)> = [
+        (0, 100, 440.0), (90, 100, 392.0), (180, 850, 440.0),
+        (1250, 130, 392.0), (1370, 130, 349.23), (1490, 130, 329.63), (1610, 130, 293.66), (1730, 480, 277.18), (2200, 750, 293.66),
+    ]
+    let out: Vec<(i64, i64, f32)> = []
+    // Both hands, an octave apart.
+    for n in melody {
+        out.push(n)
+        out.push((n.0, n.1, n.2 * 2.0))
+    }
+    // Then everything, one pipe at a time, over a pedal you feel more than hear.
+    let chord: [f32; 6] = [73.42, 146.83, 220.0, 293.66, 349.23, 440.0]
+    for i in 0..chord.len() {
+        let start = 3250 + i.to_i64() * 110
+        out.push((start, 5600 - start, chord[i]))
+    }
+    out
 }

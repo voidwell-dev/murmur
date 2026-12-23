@@ -24,6 +24,8 @@ Murmur plays at most three notes per beat, however fast the log scrolls. An erro
 You need macOS and [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19).
 
 ```sh
+git clone https://github.com/voidwell-dev/murmur.git
+cd murmur
 blood pkg fetch
 blood build -o ./murmur
 ```
@@ -40,9 +42,12 @@ murmur --wav night.wav < night.log
 murmur --cue vampire
 murmur --cue coroner
 murmur --cue beetleblood
+murmur --cue strike
 ```
 
-Set `MURMUR_CUES=1` in your shell and Coroner and Beetleblood play their themes when they show up. It's off by default because one of them is brass.
+A theme stops the music in every running Murmur, leaves a moment of silence, then plays. `strike` is the exception: it's a single sour note on top. Add `--wav FILE` to save one instead.
+
+Set `MURMUR_CUES=1` in your shell and [Coroner](https://github.com/voidwell-dev/coroner) and [Beetleblood](https://github.com/voidwell-dev/beetleblood) play their themes when they show up. It's off by default because one of them is a pipe organ.
 
 ## Development
 

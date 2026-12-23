@@ -56,7 +56,14 @@ test "notes end and never clip" {
     while !band.notes.is_empty() {
         for x in render(mut band) { assert x > -1.0 && x < 1.0 }
         steps += 1
-        assert steps < 40
+        assert steps < 50
     }
     assert steps > 6
+}
+
+test "a theme silences the music only while it plays" {
+    assert hushed("5000", 4000)
+    assert !hushed("5000", 5000)
+    assert !hushed("", 0)
+    assert !hushed("9000000000000000000", 0)
 }
