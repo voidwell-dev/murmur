@@ -1,58 +1,55 @@
+<div align="center">
+
 # Murmur
 
-A stethoscope for your logs. Hear requests come in, recognize a stuck loop by ear, and catch an error from another window. Written in [Blood](https://github.com/anomalyco/blood).
+**Turn a log into quiet music, and hear the bug from another window.**
+
+**[▶ Listen to this](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/storefront.wav)** · [Install](#install) · [Beetleblood](https://github.com/voidwell-dev/beetleblood) · [Coroner](https://github.com/voidwell-dev/coroner) · [Vampire](https://github.com/voidwell-dev/vampire)
+
+![Murmur's demo: ordinary log lines play white notes on a scale, and one error breaks out of it in red](docs/murmur.png)
+
+</div>
 
 ```sh
 bun dev 2>&1 | murmur
 ```
 
-**[▶ Play the last seven seconds of a perfectly healthy server](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/storefront.wav)** · 7.2 s · WAV
+Your log prints as usual while Murmur plays along. Ordinary lines all come from one scale, so they always sound fine together. Errors get the notes the scale leaves out. It's written in [Blood](https://github.com/anomalyco/blood).
 
-![Murmur turns storefront requests into a rising melody. Three health checks repeat C5, then an error breaks the scale and the stream flatlines](docs/murmur.png)
+## Install
 
-Hear those three high notes in a row? Each one is a health check.
-
-They all passed.
-
-## Play the demo
-
-You'll need macOS, [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19), and the [build prerequisites](https://github.com/anomalyco/blood/tree/v0.0.19#get-started).
+You need macOS, [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) and its [build prerequisites](https://github.com/anomalyco/blood/tree/v0.0.19#get-started).
 
 ```sh
 git clone https://github.com/voidwell-dev/murmur.git
 cd murmur
 blood pkg fetch
 blood build -o ./murmur
-./murmur --demo
+cp murmur ~/.local/bin/
 ```
 
-Watch the dots as you listen. Each row shows the pitch that Murmur picked for that log line. Run `./murmur --demo --wav storefront.wav` to save the performance in silence.
+If `~/.local/bin` isn't on your `PATH`, copy it to a folder that is.
 
-[Coroner](https://github.com/voidwell-dev/coroner) has the autopsy. The next entry in the score would have been `EADDRINUSE`.
-
-## Listen to your own logs
-
-Put `murmur` on your `PATH` or use `./murmur` in the build directory.
+## Use
 
 ```sh
-bun dev 2>&1 | murmur               # Hear stdout and stderr
-tail -f server.log | murmur         # Listen to a running server
-murmur --wav night.wav < night.log  # Give the night shift an album
+bun dev 2>&1 | murmur               # listen to stdout and stderr
+tail -f server.log | murmur         # listen to a running server
+murmur --wav night.wav < night.log  # save a log as a track
+murmur --demo                       # hear a sample
 ```
 
-Live mode passes your log through to stdout as it arrives. Only the demo prints a score. Set `NO_COLOR=1` for a monochrome score.
-
-| If you hear | It means |
+| You hear | It means |
 | --- | --- |
-| A low double beat | The stream is open, even if nothing has arrived lately. |
-| A pluck and a faint echo | A log line arrived. Ordinary lines play notes from A minor pentatonic. |
-| The same phrase over and over | A pattern is repeating. You may have written a very catchy retry loop. |
-| B♭ and E♭ together | A line matched an error word such as `panic`, `failed`, or `error`. |
-| One long, high note | The stream closed. This also happens when you reach the end of a file. |
+| A low double beat | The stream is open. |
+| A pluck with a faint echo | A line arrived. |
+| The same few notes repeating | The same lines are repeating. |
+| Two notes that clash | A line mentioned an error. |
+| One long, high note | The stream closed. |
 
-## Why does a 500 sound like a 200?
+## How it picks a note
 
-Murmur skips digits when it picks a pitch. Otherwise every timestamp, request ID, and response time would change the tune.
+The same kind of line always plays the same note. Murmur ignores digits, because otherwise every timestamp and request ID would change the tune.
 
 ```text
 GET /health 200         C5
@@ -60,34 +57,31 @@ GET /health 500         C5
 error: GET /health 500  B♭3 + E♭4
 ```
 
-If you want a failed health check to sound wrong, have your logger say what's wrong. Murmur recognizes words. It doesn't know HTTP.
+That also means it can't tell a 500 from a 200. It listens for words such as `error`, `panic` and `failed`, so it hears trouble when your log says so in words.
 
-Live playback fits up to three ordinary pitches into each 150 ms step. An error still gets through when the chord is full. In a WAV recording of a log, each line gets its own step at 100 BPM.
+Up to three notes play every 150 ms, however fast the log scrolls. An error always gets through.
 
-## Who gave Beetleblood a pipe organ?
+## Themes
 
-We did.
-
-| Play it | Listen first |
+| Command | When it plays |
 | --- | --- |
-| `murmur --cue strike` | [One wrong chord](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/strike.wav) |
-| `murmur --cue vampire` | [Something coming down the stairs](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/vampire.wav) |
-| `murmur --cue coroner` | [A bell tolling twice](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/coroner.wav) |
-| `murmur --cue beetleblood` | [Four seconds of very expensive church](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/beetleblood.wav) |
+| [`murmur --cue strike`](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/strike.wav) | A command fails |
+| [`murmur --cue sting`](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/sting.wav) | [Beetleblood](https://github.com/voidwell-dev/beetleblood) heckles you |
+| [`murmur --cue beetleblood`](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/beetleblood.wav) | Beetleblood walks on |
+| [`murmur --cue coroner`](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/coroner.wav) | [Coroner](https://github.com/voidwell-dev/coroner) signs a certificate |
+| [`murmur --cue vampire`](https://raw.githubusercontent.com/voidwell-dev/murmur/main/docs/vampire.wav) | You ask for it |
 
-A strike plays over the log. The other cues hush running Murmur sessions, wait half a second, then make their entrance. Add `--wav FILE` to any cue to save just the music.
-
-To let [Coroner](https://github.com/voidwell-dev/coroner) ring the bell and [Beetleblood](https://github.com/voidwell-dev/beetleblood) play the organ, put Murmur on your `PATH` and run `export MURMUR_CUES=1` in your shell. Use `unset MURMUR_CUES` to restore the peace.
+Set `MURMUR_CUES=1` in your shell to let the other tools play theirs. It's off by default because one of them is a pipe organ. Every theme except `strike` silences any running Murmur until it's done.
 
 ## Development
-
-The [synth](music.blood) generates every sound at 48 kHz. The [demo](demo.blood) sends its log lines through the same synth. A [small C bridge](speaker.c) feeds the samples to macOS Audio Queue Services.
 
 ```sh
 blood test
 blood check
 blood lint murmur
 ```
+
+`speaker.c` connects the synth to macOS audio. Everything else is Blood.
 
 ## License
 

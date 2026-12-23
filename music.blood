@@ -146,6 +146,11 @@ priv fn cue(name: str) -> Option<Vec<Note>> {
         "coroner" => (.Bell, 0.42, [(0, 0, 146.83), (1200, 0, 146.83)]),
         // The opening of Bach's Toccata in D minor. He has been dead since 1750, so he won't mind.
         "beetleblood" => (.Organ, 0.30, organ()),
+        // Only the famous three notes, for when he heckles and doesn't stay.
+        "sting" => (.Organ, 0.30, [
+            (0, 90, 220.0), (0, 90, 440.0), (0, 90, 880.0), (85, 90, 196.0), (85, 90, 392.0), (85, 90, 783.99),
+            (170, 620, 220.0), (170, 620, 440.0), (170, 620, 880.0), (170, 800, 73.42),
+        ]),
         _ => return .None,
     }
     .Some([Note { voice, hz: n.2, gain, at: 0 - n.0 * 48, hold: n.1 * 48 } for n in tune])

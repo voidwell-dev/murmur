@@ -6,7 +6,7 @@ namespace murmur
 @derive(cli.Command)
 priv struct Cli {
     @cli.Command(value_name: "FILE", help: "Save to a WAV file instead of playing, one log line per note") wav: Option<str>
-    @cli.Command(value_name: "NAME", help: "Play a theme: vampire, coroner, beetleblood or strike") cue: Option<str>
+    @cli.Command(value_name: "NAME", help: "Play a theme: vampire, coroner, beetleblood, sting or strike") cue: Option<str>
     @cli.Command(help: "Hear a sample server's last few seconds and see the notes it plays") demo: bool
 }
 
@@ -52,7 +52,7 @@ priv fn announce(name: str) -> u8
     needs { Speaker, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError }
 {
     let .Some(notes) = cue(name) else {
-        std.sys.Stdio.eprintln("murmur: no theme for $name. Try vampire, coroner, beetleblood or strike")
+        std.sys.Stdio.eprintln("murmur: no theme for $name. Try vampire, coroner, beetleblood, sting or strike")
         return 2
     }
     // A strike is one more wrong note in the music, not a reason to stop it.
@@ -155,8 +155,7 @@ pub fn main() -> u8 {
                 return announce(name)?
             }
             if std.sys.Stdio.is_tty(0) {
-                std.sys.Stdio.write_err_bytes(masthead(2, false))?
-                std.sys.Stdio.eprintln("  Pipe in a log      bun dev 2>&1 | murmur\n  Hear a sample      murmur --demo\n")
+                std.sys.Stdio.write_err_bytes(invitation(use_color(2) && columns(2) >= 68))?
                 return 2
             }
             if c.wav is .Some(path) {

@@ -14,48 +14,69 @@ priv const SCORE: [(str, u64); 10] = [
     ("error: bun exited with SIGKILL", 6),
 ]
 
-priv const MINT: str = "\x1b[1;38;2;120;223;203m"
-priv const RED: str = "\x1b[1;38;2;255;83;111m"
+priv const RED: str = "\x1b[1;38;2;255;66;88m"
+priv const MARK: str = "\x1b[1;38;2;9;9;9;48;2;255;66;88m"
 priv const RESET: str = "\x1b[0m"
 
 priv fn use_color(fd: i32) -> bool needs { std.sys.Env, std.sys.Stdio } {
     std.sys.Stdio.is_tty(fd) && (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
 }
 
-priv fn masthead(fd: i32, demo: bool) -> str needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
-    let wide = (try std.os.term_winsize(fd)).ok().map { move size => size.cols >= 68 } ?? false
-    if !wide || !use_color(fd) {
-        return if demo { "\n  MURMUR · DEMO · A minor pentatonic · 100 BPM\n\n" } else { "\n  MURMUR · A stethoscope for your logs\n\n" }
-    }
-    let heart = [
-        "  ▄▄▄▄   ▄▄▄▄  ",
-        "▄█████▀▄██████▄",
-        "▀▀▀▀▀█ █▀▀▀▀▀▀▀",
-        " ▀▀██▄▄ ████▀▀ ",
-        "     ▀▀▀▀▀     ",
-    ]
+priv fn columns(fd: i32) -> u64 needs { std.os.Libc } {
+    (try std.os.term_winsize(fd)).ok().map { move size => size.cols.to_u64() } ?? 0
+}
+
+priv const HEART: [str; 5] = [
+    " ▄████▄ ▄████▄ ",
+    "██ ▄███████████",
+    "▀█████████████▀",
+    "  ▀█████████▀  ",
+    "     ▀▀█▀▀     ",
+]
+
+/// The heart, with up to five lines beside it.
+priv fn masthead(beside: Vec<str>) -> str {
     let out = "\n"
-    for i in 0..heart.len() {
-        let label = match i { 1 => "M U R M U R", 3 => "A MINOR PENTATONIC  ·  100 BPM", _ => "" }
-        let pen = if i == 1 { "\x1b[38;2;255;243;237m" } else { MINT }
-        let tag = if i == 1 && demo { "◆ DEMO" } else { "" }
-        let gap = std.text.repeat(" ", 46 - label.str_width() - tag.str_width())
-        out.push("\x1b[48;2;28;26;38m  $MINT${heart[i]}   $pen$label$gap\x1b[38;2;255;190;121m$tag  $RESET\n")
+    for i in 0..HEART.len() {
+        let shade = if i < 2 { "255;66;88" } else { "220;31;58" }
+        out.push("  \x1b[38;2;${shade}m${HEART[i]}$RESET  ${if i < beside.len() { beside[i] } else { "" }}\n")
     }
     out.push("\n")
     out
 }
 
-/// Eight columns, one for each pitch. Errors fall between them.
-priv fn score_line(line: str, color: bool) -> str {
+/// What you see after forgetting the pipe.
+priv fn invitation(wide: bool) -> str {
+    let pipe = "Pipe in a log   bun dev 2>&1 | murmur"
+    let sample = "Hear a sample   murmur --demo"
+    if wide { return masthead(["\x1b[2mmurmur$RESET", "A stethoscope for your logs.", "", pipe, sample]) }
+    "\n  murmur · A stethoscope for your logs.\n\n  $pipe\n  $sample\n\n"
+}
+
+priv fn program_notes(wide: bool) -> str {
+    if !wide { return "\n  murmur · demo · A minor pentatonic, 100 BPM\n\n" }
+    masthead([
+        "\x1b[2mmurmur · demo$RESET", "A minor pentatonic, 100 BPM", "",
+        "\x1b[1m●$RESET   an ordinary line, always in tune", "$RED╱╲$RESET  an error, never in tune",
+    ])
+}
+
+/// Eight columns, one for each pitch. Errors fall between them, and only errors bleed.
+priv fn score_line(line: str, color: bool, compact: bool = false) -> str {
     let off = if color { RESET } else { "" }
-    let mint = if color { MINT } else { "" }
     let red = if color { RED } else { "" }
-    if is_trouble(line) { return "  ${red}B♭3 E♭4  ─╱╲─╱╲────╱╲─╱╲   $line$off\n" }
+    if is_trouble(line) {
+        let fault = if color { "$MARK $line $RESET" } else { " $line" }
+        let pulse = if compact { " ─╱╲─ " } else { "  ─╱╲─╱╲────╱╲─╱╲  " }
+        return "  ${red}B♭3 E♭4$pulse$off$fault\n"
+    }
     let pitch = scale_index(line)
     let notes = ["A3", "C4", "D4", "E4", "G4", "A4", "C5", "D5"]
-    let staff = std.text.join([if i == pitch { "$mint●$off" } else { "·" } for i in 0..8], " ")
-    "  $mint${notes[pitch]}$off       $staff   $line\n"
+    let bold = if color { "\x1b[1m" } else { "" }
+    let dot = if color { "\x1b[2m·$RESET" } else { "·" }
+    let staff = std.text.join([if i == pitch { "$bold●$off" } else { dot.clone() } for i in 0..8], if compact { "" } else { " " })
+    if compact { return "  $bold${notes[pitch]}$off   $staff  $line\n" }
+    "  $bold${notes[pitch]}$off       $staff   $line\n"
 }
 
 /// The speaker queues several buffers ahead. Print each line when its first buffer is due.
@@ -79,7 +100,9 @@ priv fn recital(wav: Option<str>) -> u8
     }
     defer { if live { Speaker.close() } }
     let color = use_color(1)
-    std.sys.Stdio.write_out(masthead(1, true))?
+    let cols = columns(1)
+    let compact = cols > 0 && cols < 60
+    std.sys.Stdio.write_out(program_notes(color && cols >= 68))?
     let band = Band {}
     let out: Vec<f32> = []
     let start: Option<u64> = if live { .Some(std.sys.Clock.now()) } else { .None }
@@ -92,12 +115,14 @@ priv fn recital(wav: Option<str>) -> u8
             if live {
                 if Speaker.write(pcm(samples)) != 0 { return 1 }
             } else { out.append_copy(samples) }
-            if i == 0 { show_at(score_line(line, color), start, onset)? }
+            if i == 0 { show_at(score_line(line, color, compact), start, onset)? }
         }
     }
     band.notes.push(Note { voice: .Flatline, hz: 880.0, gain: 0.10 })
     if live && Speaker.write(pcm(render(mut band))) != 0 { return 1 }
-    show_at("  A5       ───────────────   stream closed\n\n", start, band.step)?
+    let bar = if compact { "   ────────  " } else { "       ───────────────   " }
+    let flatline = if color { "\x1b[2m$bar$RESET" } else { bar }
+    show_at("  A5${flatline}stream closed\n\n", start, band.step)?
     if wav is .Some(path) { write_track(path, move out, mut band)? } else { ring_out(mut band) }
     0
 }

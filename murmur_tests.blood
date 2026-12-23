@@ -76,3 +76,14 @@ test "a theme silences the music only while it plays" {
     assert !hushed("", 0)
     assert !hushed("9000000000000000000", 0)
 }
+
+test "compact scores keep each event on one row" {
+    for (line, _) in SCORE {
+        let row = score_line(line, false, true)
+        assert row.trim().str_width() + 2 <= 48 && row.contains(line)
+    }
+}
+
+test "only errors bleed" {
+    for (line, _) in SCORE { assert score_line(line, true).contains(RED) == is_trouble(line) }
+}
