@@ -1,0 +1,16 @@
+Package {
+    name: "murmur"
+    version: "0.1.0"
+    entry: "murmur.main"
+    ffi: Ffi {
+        symbols: ["murmur_*"]
+        macos: Link {
+            c_sources: ["speaker.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            frameworks: ["AudioToolbox"]
+        }
+    }
+    deps: [
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+    ]
+}

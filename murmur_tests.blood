@@ -1,0 +1,62 @@
+namespace murmur
+
+priv fn after(line: str) -> Band {
+    let band = Band {}
+    play(mut band, [line.clone()])
+    move band
+}
+
+priv fn in_scale(hz: f32) -> bool {
+    for note in SCALE { if note == hz { return true } }
+    false
+}
+
+test "the same line with new numbers sings the same note" {
+    assert note_of("GET /users 200 in 12ms") == note_of("GET /users 304 in 7ms")
+}
+
+test "errors leave the scale and nothing else does" {
+    for n in after("GET /users 200").notes { assert in_scale(n.hz) }
+    for n in after("TypeError: x is undefined").notes { assert !in_scale(n.hz) }
+}
+
+test "good news about errors stays in tune" {
+    assert !is_trouble("Found 0 errors. Watching for file changes.")
+    assert !is_trouble("12 passed, 0 failed")
+    assert is_trouble("Found 10 errors.")
+    assert is_trouble("error: script exited with code 1")
+}
+
+test "a flood of lines plays at most three notes and still lets an error through" {
+    let band = Band {}
+    let lines = ["request $c handled" for c in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]]
+    lines.push("panic: out of blood")
+    play(mut band, lines)
+    let plucks: u64 = 0
+    let sour: u64 = 0
+    for n in band.notes {
+        if n.voice == .Pluck && n.at == 0 { plucks += 1 }
+        if n.voice == .Sour { sour += 1 }
+    }
+    assert plucks == 3
+    assert sour == 2
+}
+
+test "an unfinished line waits for the rest" {
+    let pending = std.bytes.Bytes.new()
+    pending.push_str("one\ntwo\nthr")
+    assert take_lines(mut pending) == ["one", "two"]
+    pending.push_str("ee\n")
+    assert take_lines(mut pending) == ["three"]
+}
+
+test "notes end and never clip" {
+    let band = Band { notes: cue("beetleblood") ?? [] }
+    let steps: u64 = 0
+    while !band.notes.is_empty() {
+        for x in render(mut band) { assert x > -1.0 && x < 1.0 }
+        steps += 1
+        assert steps < 40
+    }
+    assert steps > 6
+}

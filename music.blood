@@ -1,0 +1,140 @@
+namespace murmur
+
+// Sixteenth notes at 100 BPM, sampled at 48 kHz.
+priv const STEP: u64 = 7200
+priv const SAMPLE_RATE: u32 = 48000
+
+// A minor pentatonic. Any order of these sounds fine, so ordinary lines can't clash.
+priv const SCALE: [f32; 8] = [220.0, 261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33]
+// Roots of A minor, F, C and G, one per eight steps.
+priv const ROOTS: [f32; 4] = [55.0, 43.65, 65.41, 49.0]
+// The notes the scale leaves out. Only errors get these.
+priv const SOUR: [f32; 2] = [233.08, 311.13]
+
+@derive(Copy, Eq)
+priv enum Voice { Pluck, Sour, Bell, Brass, Heart, Flatline }
+
+@derive(Copy)
+priv struct Note {
+    voice: Voice
+    hz: f32
+    gain: f32
+    /// Samples since it started. Negative while it waits its turn.
+    at: i64 = 0
+}
+
+priv fn length(v: Voice) -> i64 {
+    match v {
+        .Pluck => 43_200,
+        .Sour => 72_000,
+        .Bell => 120_000,
+        .Brass => 24_000,
+        .Heart => 28_800,
+        .Flatline => 96_000,
+    }
+}
+
+priv fn sample(n: Note) -> f32 {
+    let t = n.at.to_f32() / 48000.0
+    let left = (length(n.voice) - n.at).to_f32() / 48000.0
+    let phase = n.hz * t
+    // Short ramps at both ends keep notes from clicking.
+    let edge = (1.0 - audio.fast_exp(-500.0 * t)) * (1.0 - audio.fast_exp(-200.0 * left))
+    n.gain * edge * match n.voice {
+        .Pluck => audio.fast_exp(-7.0 * t)
+            * audio.fast_sin01(phase + 0.24 * audio.fast_exp(-14.0 * t) * audio.fast_sin01(3.0 * phase)),
+        .Sour => audio.fast_exp(-3.5 * t) * audio.fast_sin01(phase + 0.5 * audio.fast_sin01(1.414 * phase)),
+        .Bell => audio.fast_exp(-1.8 * t) * audio.fast_sin01(phase + 0.35 * audio.fast_exp(-2.0 * t) * audio.fast_sin01(3.5 * phase)),
+        .Brass => audio.fast_sin01(phase + 0.32 * (1.0 - audio.fast_exp(-30.0 * t)) * audio.fast_sin01(phase)),
+        .Heart => audio.fast_exp(-9.0 * t) * audio.fast_sin01(phase + 1.6 * (1.0 - audio.fast_exp(-40.0 * t))),
+        .Flatline => audio.fast_sin01(phase),
+    }
+}
+
+/// Every note currently sounding, plus where the bass line is.
+priv struct Band {
+    notes: Vec<Note> = []
+    step: u64 = 0
+}
+
+/// Queues the double heartbeat under each group of eight steps.
+priv fn beat(mut b: Band) {
+    let root = ROOTS[(b.step / 8) % 4]
+    if b.step % 8 == 0 { b.notes.push(Note { voice: .Heart, hz: root, gain: 0.30 }) }
+    if b.step % 8 == 2 { b.notes.push(Note { voice: .Heart, hz: root, gain: 0.18 }) }
+    b.step += 1
+}
+
+/// Renders the next step and drops notes that have finished.
+priv fn render(mut b: Band) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(STEP, 0.0)
+    for n in mut b.notes {
+        let end = length(n.voice)
+        for i in 0..STEP {
+            if n.at >= 0 && n.at < end { out[i] += sample(n) }
+            n.at += 1
+        }
+    }
+    b.notes.retain { n => n.at < length(n.voice) }
+    // Bends loud moments instead of clipping them.
+    for x in mut out { x = x / (1.0 + x.abs()) }
+    out
+}
+
+/// The same line with different numbers in it should sing the same note, so timestamps, durations
+/// and ids don't count.
+priv fn note_of(line: str) -> f32 {
+    let hash: u64 = 14_695_981_039_346_656_037
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c >= '0' && c <= '9' { continue }
+        hash = std.u64.wrapping_mul(hash ^ c.to_u64(), 1_099_511_628_211)
+    }
+    SCALE[(hash >> 32) % 8]
+}
+
+priv const TROUBLE: [str; 9] = [
+    "error", "exception", "panic", "fatal", "traceback", "unhandled", "segfault", "eaddrinuse", "failed",
+]
+
+/// Whether a line sounds like bad news. "0 errors" and "no errors" are good news.
+priv fn is_trouble(line: str) -> bool {
+    // The leading space keeps "10 errors" from reading as "0 errors".
+    let text = " ${std.text.ascii_lower_str(line)}".replace("(", " ")
+    for relief in [" no error", " 0 error", " 0 failed"] { text = text.replace(relief, "") }
+    for word in TROUBLE { if text.contains(word) { return true } }
+    false
+}
+
+/// Up to three different notes per step, however fast the log scrolls. Trouble always gets through.
+priv fn play(mut b: Band, lines: Vec<str>) {
+    let sour = false
+    let chord: Vec<f32> = []
+    for line in lines {
+        if is_trouble(line) {
+            sour = true
+        } else if !line.trim().is_empty() && chord.len() < 3 {
+            let hz = note_of(line)
+            if !chord.contains(hz) { chord.push(hz) }
+        }
+    }
+    for hz in chord {
+        b.notes.push(Note { voice: .Pluck, hz, gain: 0.20 })
+        b.notes.push(Note { voice: .Pluck, hz, gain: 0.06, at: 0 - 3 * STEP.to_i64() })
+    }
+    if sour { for hz in SOUR { b.notes.push(Note { voice: .Sour, hz, gain: 0.32 }) } }
+}
+
+/// The few notes that announce another tool: its voice, then (step, pitch) pairs.
+priv fn cue(name: str) -> Option<Vec<Note>> {
+    let (voice, gain, tune): (Voice, f32, Vec<(i64, f32)>) = match name {
+        // Low and creeping, a half step at a time.
+        "vampire" => (.Bell, 0.30, [(0, 110.0), (3, 116.54), (6, 110.0), (9, 103.83)]),
+        // One slow bell, twice.
+        "coroner" => (.Bell, 0.42, [(0, 146.83), (8, 146.83)]),
+        // Obnoxious, on purpose.
+        "beetleblood" => (.Brass, 0.30, [(0, 196.0), (1, 233.08), (2, 277.18), (4, 392.0), (5, 369.99), (6, 392.0)]),
+        _ => return .None,
+    }
+    .Some([Note { voice, hz: n.1, gain, at: 0 - n.0 * STEP.to_i64() } for n in tune])
+}

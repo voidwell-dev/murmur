@@ -1,0 +1,128 @@
+namespace murmur
+
+/// Turns a log into quiet music. Errors are the only thing allowed to sound wrong.
+///
+///   bun dev 2>&1 | murmur
+@derive(cli.Command)
+priv struct Cli {
+    @cli.Command(value_name: "FILE", help: "Write the music to a WAV file instead of playing it, one line per note") wav: Option<str>
+    @cli.Command(value_name: "NAME", help: "Play a tool's theme: vampire, coroner or beetleblood") cue: Option<str>
+}
+
+priv extern service Speaker {
+    fn open(rate: u32, frames: u32) -> i32 = "murmur_open";
+    fn write(samples: [i16]) -> i32 = "murmur_write";
+    fn close() = "murmur_close";
+}
+
+priv fn pcm(samples: Vec<f32>) -> Vec<i16> { [(x * 32000.0).to_i16() for x in samples] }
+
+/// Moves complete lines out of `pending`, leaving an unfinished one behind.
+priv fn take_lines(mut pending: std.bytes.Bytes) -> Vec<str> {
+    let text = std.text.from_utf8_lossy(pending.view_of())
+    let end = (try text.rfind("\n")).ok() ?? return []
+    let lines = text[0..end].lines()
+    let rest = std.bytes.of_str(text[end + 1..text.len()])
+    pending.clear()
+    pending.push_bytes(rest)
+    lines
+}
+
+/// Plays `band` until every note has rung out.
+priv fn ring_out(mut band: Band) needs { Speaker } {
+    while !band.notes.is_empty() { if Speaker.write(pcm(render(mut band))) != 0 { break } }
+}
+
+/// Copies stdin to stdout as it arrives and plays along. The speaker keeps the time: each write
+/// waits for a free buffer.
+priv fn listen() -> u8 needs { Speaker, std.os.Libc, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let audible = Speaker.open(SAMPLE_RATE, STEP.to_u32()) == 0
+    if !audible { std.sys.Stdio.eprintln("murmur: no sound output, passing the log through in silence") }
+    let band = Band {}
+    let pending = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    let open = true
+    while open {
+        let step_ends = std.sys.Clock.now() + 150_000_000
+        let now = std.sys.Clock.now()
+        while open && now < step_ends {
+            chunk.clear()
+            let got: Option<u64> = try {
+                .Some(std.sys.read_fd_within(0, "stdin", mut chunk, step_ends - now, false)?)
+            } catch {
+                std.sys.IoError { kind: .TimedOut, .. } => .None,
+                _ => ?,
+            }
+            if got is .Some(n) {
+                open = n > 0 && std.sys.Stdio.write_out_or_broken_pipe(chunk.view_of())?
+                pending.push_bytes(chunk.view_of())
+            }
+            now = std.sys.Clock.now()
+        }
+        let lines = take_lines(mut pending)
+        if !audible { continue }
+        beat(mut band)
+        play(mut band, lines)
+        if !open { band.notes.push(Note { voice: .Flatline, hz: 880.0, gain: 0.10 }) }
+        if Speaker.write(pcm(render(mut band))) != 0 { audible = false }
+    }
+    if audible {
+        ring_out(mut band)
+        Speaker.close()
+    }
+    0
+}
+
+/// Renders a finished log at one line per step.
+priv fn record(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, audio.Error } {
+    let text = std.text.from_utf8_lossy(std.sys.Stdio.read_all_bytes(16_777_216)?.view_of())
+    let band = Band {}
+    let out: Vec<f32> = []
+    for line in text.lines() {
+        beat(mut band)
+        play(mut band, [line.clone()])
+        out.append_copy(render(mut band))
+    }
+    band.notes.push(Note { voice: .Flatline, hz: 880.0, gain: 0.10 })
+    while !band.notes.is_empty() { out.append_copy(render(mut band)) }
+    std.sys.Fs.write(path, audio.encode_wav_mono_i16(out, SAMPLE_RATE)?)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, Speaker } {
+        std.sys.Process.ignore_sigpipe()
+        try {
+            let c = cli.parse_versioned<Cli>("murmur", "murmur 0.1.0", std.os.args())?
+            if c.cue is .Some(name) {
+                let .Some(notes) = cue(name) else {
+                    std.sys.Stdio.eprintln("murmur: no theme for $name. Try vampire, coroner or beetleblood")
+                    return 2
+                }
+                if Speaker.open(SAMPLE_RATE, STEP.to_u32()) != 0 { return 1 }
+                let band = Band { notes }
+                ring_out(mut band)
+                Speaker.close()
+                return 0
+            }
+            if std.sys.Stdio.is_tty(0) {
+                std.sys.Stdio.eprintln("murmur: pipe a log into me, like: bun dev 2>&1 | murmur")
+                return 2
+            }
+            if c.wav is .Some(path) {
+                record(path)?
+                return 0
+            }
+            listen()?
+        } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("murmur: $kind $path")
+                1
+            },
+            audio.Error { .. } => {
+                std.sys.Stdio.eprintln("murmur: couldn't encode the WAV file")
+                1
+            },
+            u => cli.report(u),
+        }
+    }
+}
